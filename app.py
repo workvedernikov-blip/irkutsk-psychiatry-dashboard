@@ -5,6 +5,7 @@ import zlib
 
 import pandas as pd
 import plotly.express as px
+import plotly.io as pio
 import streamlit as st
 
 st.set_page_config(page_title="Психиатрическая служба · Иркутская область", page_icon="📊", layout="wide")
@@ -25,11 +26,25 @@ def load_data():
     return frame
 
 
+pio.templates.default = "plotly_white"
 df = load_data()
 names = df.drop_duplicates("id").set_index("id")["name"].to_dict()
 short = df.drop_duplicates("id").set_index("id")["short_name"].to_dict()
+REPLACEMENTS = [("ПЗ ПРНХ", "Непсихотические расстройства"), ("ОЗ ПРНХ", "Непсихотические расстройства"), ("ПЗ ПИСС", "Психозы и слабоумие"), ("ОЗ ПИСС", "Психозы и слабоумие"), ("ПЗ УО", "Умственная отсталость"), ("ОЗ УО", "Умственная отсталость"), ("ПЗ ПР", "Первичная"), ("ОЗ ПР", "Общая"), ("ПЗ Ш", "Шизофрения"), ("ОЗ Ш", "Шизофрения"), ("УВ ПРНХ", "Непсихотические расстройства"), ("УВ ПИСС", "Психозы и слабоумие"), ("УВ УО", "Умственная отсталость"), ("УВ М", "Мужчины"), ("УВ Ж", "Женщины"), ("УВ Д", "Диспансерное наблюдение"), ("УВ К", "Консультативная помощь"), ("УВ ", ""), (" муж", " · мужчины"), (" жен", " · женщины"), (" ГОР", " · город"), (" СЕЛЬС", " · село"), (" тер", " · область"), (" ДН", " · диспансерное наблюдение")]
+for code, label in short.items():
+    for old, new in REPLACEMENTS:
+        label = label.replace(old, new)
+    short[code] = label
+
 st.markdown("""<style>
-.stApp {background:#f5f7fb;} h1,h2,h3 {color:#17304b;}
+.stApp {background:#f5f7fb;color:#17304b;color-scheme:light;}
+.stApp h1,.stApp h2,.stApp h3,.stApp p,.stApp label,.stApp [data-testid="stCaptionContainer"],.stApp [data-testid="stMetricValue"],.stApp [data-testid="stMetricLabel"] {color:#17304b !important;}
+.stApp h1 {font-size:2rem !important;line-height:1.2;}
+.stApp [data-baseweb="select"] > div,.stApp [data-baseweb="input"] > div {background:white !important;color:#17304b !important;}
+.stApp [role="tab"] {color:#17304b !important;}
+.stApp [data-testid="stMetricDelta"] {background:#edf2f8 !important;color:#364d66 !important;}
+.stApp [data-testid="stHeader"] {background:#f5f7fb;}
+.stApp a {color:#17629b !important;}
 [data-testid="stMetric"] {background:white;border:1px solid #dfe6ef;border-radius:14px;padding:18px;}
 [data-testid="stSidebar"] {background:#edf2f8;}
 .block-container {padding-top:2rem;max-width:1500px;}
@@ -44,6 +59,8 @@ st.sidebar.caption("Данные витрины получены 25.11.2026. О�
 st.sidebar.link_button("Исходная таблица", SOURCE)
 st.title(page)
 st.caption(f"Иркутская область · {period[0]}–{period[1]} · выбранный год {year}")
+if page == PAGES[1]:
+    st.write("Первичная заболеваемость показывает впервые выявленные случаи. Общая — все зарегистрированные случаи за год. Показатели рассчитаны на 100 тысяч жителей.")
 
 
 def number(value):
@@ -74,10 +91,10 @@ def chart(codes, title, unit, key, labels=None):
     labels = labels or {}
     data["Ряд"] = data["id"].map(lambda x: labels.get(x, short.get(x, x)))
     fig = px.line(data, x="year", y="indicator", color="Ряд", markers=True, labels={"year": "Год", "indicator": unit}, color_discrete_sequence=["#2878b5", "#e79034", "#249d8d", "#8a67b3", "#d2657a", "#71934a"], hover_data={"id": True, "name": True})
-    fig.update_layout(title=title, height=390, margin=dict(l=10, r=20, t=55, b=20), legend_title_text="", paper_bgcolor="white", plot_bgcolor="white", hovermode="x unified", font=dict(family="Arial", color="#17304b"))
-    fig.update_xaxes(dtick=1, tickformat="d", showgrid=False)
-    fig.update_yaxes(gridcolor="#e8edf3", tickformat=".1f")
-    st.plotly_chart(fig, width="stretch", key=key)
+    fig.update_layout(title=title, height=390, margin=dict(l=10, r=20, t=55, b=20), legend_title_text="", paper_bgcolor="white", plot_bgcolor="white", hovermode="x unified", font=dict(family="Arial", size=14, color="#17304b"), showlegend=len(codes) > 1, legend=dict(orientation="h", y=-0.25, x=0))
+    fig.update_xaxes(dtick=1, tickformat="d", tickangle=0, showgrid=False, color="#17304b")
+    fig.update_yaxes(gridcolor="#e8edf3", tickformat=".1f", color="#17304b")
+    st.plotly_chart(fig, width="stretch", key=key, theme=None)
 
 
 def structure(codes, title, key, remainder=False):
@@ -88,8 +105,8 @@ def structure(codes, title, key, remainder=False):
         data = pd.concat([data, pd.DataFrame([{"Группа": "Не наблюдаются и не получают помощь на конец года", "indicator": rest}])], ignore_index=True)
     fig = px.bar(data, x="indicator", y="Группа", orientation="h", text="indicator", labels={"indicator": "%", "Группа": ""}, color_discrete_sequence=["#2878b5"])
     fig.update_traces(texttemplate="%{x:.1f}%", textposition="outside")
-    fig.update_layout(title=f"{title} · {year}", height=350, margin=dict(l=10, r=50, t=55, b=20), paper_bgcolor="white", plot_bgcolor="white", xaxis=dict(range=[0, 108]))
-    st.plotly_chart(fig, width="stretch", key=key)
+    fig.update_layout(title=f"{title} · {year}", font=dict(family="Arial",size=14,color="#17304b"), height=350, margin=dict(l=10, r=50, t=55, b=20), paper_bgcolor="white", plot_bgcolor="white", xaxis=dict(range=[0, 108]))
+    st.plotly_chart(fig, width="stretch", key=key, theme=None)
 
 
 def table(codes, key):
@@ -139,9 +156,9 @@ elif page == PAGES[1]:
     absolute["Число зарегистрированных случаев"] = pd.to_numeric(absolute["numerator"]) / 100000
     absolute["Ряд"] = absolute["id"].map({"2.1": "Впервые выявленные", "2.2": "Всего зарегистрировано"})
     fig = px.line(absolute, x="year", y="Число зарегистрированных случаев", color="Ряд", markers=True, labels={"year": "Год"})
-    fig.update_layout(title="Абсолютные значения", height=360, legend_title_text="")
+    fig.update_layout(title="Число зарегистрированных случаев", height=360, legend_title_text="", paper_bgcolor="white", plot_bgcolor="white", font=dict(color="#17304b",size=14), legend=dict(orientation="h",y=-0.2))
     fig.update_xaxes(dtick=1, tickformat="d")
-    st.plotly_chart(fig, width="stretch")
+    st.plotly_chart(fig, width="stretch", theme=None)
     st.caption("Абсолютные значения для 2.1 и 2.2 получены из числителя витрины делением на 100 000. Динамика по РФ требует отдельного набора таблицы 4.6.")
     table(codes, "dynamics")
 elif page in [PAGES[2], PAGES[3]]:
