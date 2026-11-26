@@ -107,7 +107,8 @@ st.markdown("""<style>
 .stApp p,.stApp label {font-size:1.06rem;line-height:1.55;}
 .stApp h1 {font-size:2rem !important;line-height:1.25;padding-bottom:0.5rem;}
 .stApp h2,.stApp h3 {font-size:1.35rem !important;line-height:1.4;}
-.stApp [data-testid="stCaptionContainer"] p {font-size:0.96rem;color:#4F6477 !important;}
+.stApp [data-testid="stCaptionContainer"] {opacity:1 !important;}
+.stApp [data-testid="stCaptionContainer"] p {font-size:0.96rem;color:#4F6477 !important;opacity:1 !important;}
 .block-container {padding-top:2rem;padding-bottom:3rem;max-width:1280px;}
 [data-testid="stSidebar"] {background:#EAF0F5;min-width:290px;max-width:310px;}
 [data-testid="stSidebar"] h1 {font-size:1.45rem !important;}
@@ -129,10 +130,8 @@ st.markdown("""<style>
 with st.sidebar:
     st.title("Психиатрическая помощь")
     st.caption("Иркутская область · 2014–2024")
+    year = st.selectbox("Год отчёта", list(range(2024, 2013, -1)), key="report_year", help="Год для карточек и распределения пациентов. Графики показывают весь выбранный период.")
     page = st.radio("Разделы", PAGES, key="section")
-    st.divider()
-    year = st.selectbox("Год отчёта", list(range(2024, 2013, -1)), key="report_year")
-    st.caption("Год меняет карточки и состав пациентов. Графики показывают динамику за весь период.")
     with st.expander("Изменить период графиков"):
         start = st.selectbox("С какого года", list(range(2014, 2025)), index=0, key="period_start")
         end = st.selectbox("По какой год", list(range(start, 2025)), index=len(range(start, 2025)) - 1, key="period_end")
@@ -149,9 +148,12 @@ def card(code, title, unit, count=False):
     if count:
         current = current / 100000 if current is not None else None
         previous = previous / 100000 if previous is not None else None
+    is_percent = unit.startswith("%")
     change = f"Сравнение с {year - 1} годом недоступно"
     if current is not None and previous is not None:
-        if previous == 0:
+        if is_percent:
+            change = f"В {year - 1} году — {fmt(previous)}%"
+        elif previous == 0:
             change = f"В {year - 1} году — {fmt(previous, 0 if count else 1)}"
         elif math.isclose(current, previous):
             change = f"Без изменения к {year - 1} году"
@@ -159,10 +161,12 @@ def card(code, title, unit, count=False):
             difference = abs((current - previous) / previous * 100)
             direction = "больше" if current > previous else "меньше"
             change = f"На {fmt(difference)}% {direction}, чем в {year - 1} году"
+    display_value = fmt(current, 0 if count else 1) + ("%" if is_percent and current is not None else "")
+    display_unit = unit.lstrip("% ") if is_percent else unit
     st.markdown(
         f'<div class="summary-card"><div class="card-label">{html.escape(title)}</div>'
-        f'<div class="card-number">{fmt(current, 0 if count else 1)}</div>'
-        f'<div class="card-unit">{html.escape(unit)} · {year} год</div>'
+        f'<div class="card-number">{display_value}</div>'
+        f'<div class="card-unit">{html.escape(display_unit)} · {year} год</div>'
         f'<div class="card-change">{html.escape(change)}</div></div>',
         unsafe_allow_html=True,
     )
