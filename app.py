@@ -143,7 +143,7 @@ with st.sidebar:
 
 filtered = df[df["year"].between(start, end)]
 st.title("Психиатрическая помощь в Иркутской области" if page == "Обзор и регионы" else page)
-if page == "Обзор и регионы":
+if page in ["Обзор и регионы", "Динамика заболеваемости"]:
     st.caption("Иркутская область: 2014–2024 годы · Россия и регионы: 2014–2025 годы")
 else:
     st.caption(f"Иркутская область: показатели за {year} год · динамика за {start}–{end} годы")
@@ -375,11 +375,12 @@ def regional_comparison():
     region_row = all_regions.loc[all_regions.region.eq(selected)].iloc[0]
     country_row = annual.loc[annual.kind.eq("country")].iloc[0]
     place = int(all_regions.rate.rank(method="min", ascending=False).loc[region_row.name])
-    previous = regional.loc[regional.year.eq(selected_year - 1) & regional.region.eq(selected), "rate"]
-    detail = f"В {selected_year - 1} году — {fmt(previous.iloc[0])}" if len(previous) else "Первый год в выбранном ряду"
+    detail = f"Зарегистрировано {fmt(region_row["count"], 0)} пациентов"
+    previous_country = regional.loc[regional.year.eq(selected_year - 1) & regional.kind.eq("country"), "rate"]
+    country_detail = f"В {selected_year - 1} году — {fmt(previous_country.iloc[0])}" if len(previous_country) else "Первый год в выбранном ряду"
     value_cards([
         (selected, fmt(region_row.rate), f"пациентов на 100 тысяч жителей · {selected_year} год", detail),
-        ("Россия", fmt(country_row.rate), f"пациентов на 100 тысяч жителей · {selected_year} год", f"В выбранном регионе — {fmt(region_row['count'], 0)} пациентов"),
+        ("Россия", fmt(country_row.rate), f"пациентов на 100 тысяч жителей · {selected_year} год", country_detail),
     ])
     st.caption(f"Выбранный регион занимает {place}-е место из {len(all_regions)} по убыванию показателя. Это сравнение частоты регистрации, а не оценка качества медицинской помощи.")
     map_tab, ranking_tab = st.tabs(["Карта", "Рейтинг"])
@@ -462,6 +463,7 @@ def national_dynamics():
         xaxis=dict(tickmode="array",tickvals=ticks,ticktext=[str(v) for v in ticks],tickangle=0,range=[first_year-.35,2025.35],showgrid=False),
         yaxis=dict(rangemode="tozero",tickformat=",.0f" if count else ",.1f",gridcolor="#E3EAF1",zeroline=False,automargin=True))
     st.plotly_chart(figure,theme=None,width="stretch",config=PLOT_CONFIG,key="national_dynamics")
+    st.caption("Состав федеральных округов соответствует отчётному году. Изменение их границ также влияет на сопоставимость динамики.")
     with st.expander("Посмотреть и скачать сравнение"):
         exported=data[["year","region","rate","count"]].rename(columns={"year":"Год","region":"Территория","rate":"На 100 тысяч жителей","count":"Число пациентов"})
         display=exported.copy()
@@ -550,6 +552,7 @@ if page == "Обзор и регионы":
 elif page == "Динамика заболеваемости":
     oblast_tab, national_tab, forecast_tab = st.tabs(["Иркутская область", "Россия и округа", "Прогноз"])
     with oblast_tab:
+        st.caption(f"Показатели за {year} год · динамика за {start}–{end} годы")
         st.write("Первичная заболеваемость — впервые выявленные случаи. Общая заболеваемость — все случаи, зарегистрированные за год.")
         absolute = st.radio("Как показать значения", ["На 100 тысяч жителей", "Число случаев"], horizontal=True)
         count = absolute == "Число случаев"
