@@ -2,6 +2,7 @@ import base64
 import html
 import json
 import math
+import textwrap
 import zlib
 
 import pandas as pd
@@ -118,12 +119,14 @@ st.markdown("""<style>
 .stApp [role="tab"] {color:#172F46 !important;font-size:1.05rem;padding:0.7rem 0.35rem;}
 .stApp [data-testid="stExpander"] {background:#fff;border-color:#D9E2EB;}
 .stApp a {color:#2468A0 !important;}
-.summary-card {background:white;border:1px solid #D9E2EB;border-radius:12px;padding:22px 24px;margin:0 0 16px;min-height:190px;}
+.summary-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:18px;}
+.summary-card {background:white;border:1px solid #D9E2EB;border-radius:12px;padding:22px 24px;margin:0;min-height:190px;}
 .summary-card .card-label {font-size:1.06rem;font-weight:600;color:#172F46;line-height:1.45;}
 .summary-card .card-number {font-size:2.25rem;font-weight:650;line-height:1.4;color:#172F46;}
 .summary-card .card-unit {font-size:0.95rem;color:#4F6477;line-height:1.5;}
 .summary-card .card-change {font-size:0.93rem;color:#4F6477;margin-top:7px;line-height:1.45;}
 .stApp [data-testid="stPlotlyChart"] {background:white;border:1px solid #E1E7EE;border-radius:10px;overflow:hidden;}
+@media(max-width:900px) { .summary-grid {grid-template-columns:1fr;} }
 @media(max-width:720px) { .block-container {padding:1.5rem 1rem;} .stApp h1 {font-size:1.6rem !important;} }
 </style>""", unsafe_allow_html=True)
 
@@ -142,7 +145,7 @@ st.title("Психиатрическая помощь в Иркутской об
 st.caption(f"Показатели за {year} год · динамика за {start}–{end} годы")
 
 
-def card(code, title, unit, count=False):
+def card_html(code, title, unit, count=False):
     current = get_value(code, year, "numerator" if count else "indicator")
     previous = get_value(code, year - 1, "numerator" if count else "indicator")
     if count:
@@ -163,20 +166,17 @@ def card(code, title, unit, count=False):
             change = f"На {fmt(difference)}% {direction}, чем в {year - 1} году"
     display_value = fmt(current, 0 if count else 1) + ("%" if is_percent and current is not None else "")
     display_unit = unit.lstrip("% ") if is_percent else unit
-    st.markdown(
+    return (
         f'<div class="summary-card"><div class="card-label">{html.escape(title)}</div>'
         f'<div class="card-number">{display_value}</div>'
         f'<div class="card-unit">{html.escape(display_unit)} · {year} год</div>'
-        f'<div class="card-change">{html.escape(change)}</div></div>',
-        unsafe_allow_html=True,
+        f'<div class="card-change">{html.escape(change)}</div></div>'
     )
 
 
 def cards(items):
-    for position in range(0, len(items), 2):
-        for column, item in zip(st.columns(2), items[position:position + 2]):
-            with column:
-                card(*item)
+    content = "".join(card_html(*item) for item in items)
+    st.markdown('<div class="summary-grid">' + content + '</div>', unsafe_allow_html=True)
 
 
 def year_ticks():
@@ -197,7 +197,7 @@ def line(codes, title, unit, key, series_labels=None, count=False):
         figure.add_trace(go.Scatter(
             x=data["year"], y=values,
             mode="lines+markers", connectgaps=False,
-            name=series_labels.get(code, labels[code]),
+            name="<br>".join(textwrap.wrap(series_labels.get(code, labels[code]), width=23, break_long_words=False)),
             line=dict(color=COLORS[position % len(COLORS)], width=3),
             marker=dict(size=7),
             customdata=[[fmt(value, 0 if count else 1)] for value in values],
@@ -208,12 +208,12 @@ def line(codes, title, unit, key, series_labels=None, count=False):
     y_range = [0, 1] if all_values and max(all_values) == 0 else None
     figure.update_layout(
         height=430 if multiple else 350,
-        margin=dict(l=25, r=30, t=85 if multiple else 30, b=45),
+        margin=dict(l=25, r=30, t=40 if multiple else 30, b=45),
         font=dict(family="Arial", size=16, color="#172F46"),
         paper_bgcolor="white", plot_bgcolor="white", separators=", ",
         hovermode="x unified", showlegend=multiple,
-        legend=dict(orientation="h", x=0, y=1.24, xanchor="left", yanchor="top", font=dict(size=14),
-                    entrywidth=0.30 if len(codes) > 4 else 0.48, entrywidthmode="fraction"),
+        legend=dict(orientation="h", x=0, y=1.04, xanchor="left", yanchor="bottom", font=dict(size=14),
+                    entrywidth=200, entrywidthmode="pixels"),
         xaxis=dict(title=None, tickmode="array", tickvals=year_ticks(), ticktext=[str(v) for v in year_ticks()],
                    tickangle=0, tickfont=dict(size=14), showgrid=False, zeroline=False, automargin=True,
                    range=[start - 0.35, end + 0.35] if start != end else [start - 0.5, end + 0.5]),
@@ -246,7 +246,7 @@ def shares(codes, title, key, remainder=False):
         font=dict(family="Arial", size=15, color="#172F46"), separators=", ",
         paper_bgcolor="white", plot_bgcolor="white", showlegend=False,
         xaxis=dict(range=[0, 105], tickvals=[0, 25, 50, 75, 100], ticksuffix="%", gridcolor="#E3EAF1", zeroline=False),
-        yaxis=dict(autorange="reversed", automargin=True, tickfont=dict(size=15)),
+        yaxis=dict(autorange="reversed", automargin=True, tickfont=dict(size=15), ticklabelstandoff=10),
         bargap=0.45,
     )
     st.plotly_chart(figure, width="stretch", theme=None, config=PLOT_CONFIG, key=key)
@@ -362,7 +362,7 @@ elif page == "Диспансерное наблюдение":
     table(["7.1", "7.2", "7.3", "7.4", "7.5", "7.6", "7.8"], "observation")
 elif page == "Госпитализация":
     st.write("Частота госпитализаций и распределение госпитализированных пациентов по заболеваниям.")
-    card("8.1", "Госпитализированная заболеваемость", "на 100 тысяч жителей")
+    cards([("8.1", "Госпитализированная заболеваемость", "на 100 тысяч жителей")])
     diseases, hospital_age = st.tabs(["По заболеваниям", "Взрослые и дети"])
     with diseases:
         line(["8.1"], "Все госпитализированные пациенты", "На 100 тысяч жителей", "hospital_total")
