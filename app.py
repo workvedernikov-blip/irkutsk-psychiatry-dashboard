@@ -4,6 +4,7 @@ import json
 import math
 import textwrap
 import zlib
+from decimal import Decimal
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -103,6 +104,253 @@ def get_value(code, selected_year, column="indicator"):
     return float(values.iloc[0]) if len(values) and pd.notna(values.iloc[0]) else None
 
 
+# Metadata and review status, version 2026-12-07-r1.
+REVIEW_VERSION = "2026-12-07-r1"
+POPULATION_SOURCE = "https://38.rosstat.gov.ru/folder/167937"
+
+
+def metric_factor(code):
+    parts = code.split(".")
+    section, item = int(parts[0]), int(parts[1])
+    if section == 2:
+        return 100000
+    if section in (3, 4):
+        return 100 if len(parts) == 3 else 100000
+    if section == 5:
+        return 1000
+    if section == 6:
+        return 10000
+    if section == 7:
+        return None if item == 7 else 100000 if item == 1 else 100
+    if section == 8:
+        return 100 if item == 5 else 100000
+    if section == 9:
+        return 10000 if item in (1, 2) else 100 if item in (13, 14) else 1
+    if section == 10:
+        return 10000 if item in (1, 5) else 100 if item in (2, 3, 6, 7) else 1
+    raise ValueError(f"Нет определения показателя {code}")
+
+
+def source_numerator_divisor(code):
+    section, item = map(int, code.split(".")[:2])
+    scaled = (section in (2, 6)
+              or section == 3 and item <= 18
+              or section == 7 and item in (1, 2, 8)
+              or section == 8 and item in (5, 6, 7)
+              or section == 9 and item in (1, 2, 13, 14)
+              or section == 10 and item in (1, 2, 3, 5, 6, 7))
+    return metric_factor(code) if scaled else 1
+
+
+def metric_unit(code):
+    section, item = map(int, code.split(".")[:2])
+    factor = metric_factor(code)
+    if code == "7.7":
+        return "Коэффициент: формула не согласована"
+    if factor == 100:
+        return "%" if code not in ("7.3", "7.4", "7.5", "7.8") else "На 100 наблюдаемых пациентов"
+    if factor == 1000:
+        return "На 1 000 пациентов соответствующей группы"
+    if factor == 10000:
+        if section == 10:
+            return "Штатных должностей на 10 тысяч жителей"
+        if section == 9:
+            return "Коек на 10 тысяч жителей соответствующего возраста"
+        return "На 10 тысяч жителей"
+    if factor == 100000:
+        return "На 100 тысяч жителей соответствующей группы" if age_key(code) or section in (3, 4) and item in (1, 2, 11, 12) else "На 100 тысяч жителей"
+    if section == 10:
+        return "Занятых должностей на одного врача"
+    if section == 9 and item in (11, 12):
+        return "Пациентов на одну койку"
+    return "Дней"
+
+
+def metric_precision(code, value=None, count=False):
+    if count:
+        return 0
+    if code.startswith("5.") or code in ("7.8", "9.13", "9.14"):
+        return 3
+    if code.startswith("10.") or code in ("9.1", "9.2", "9.11", "9.12"):
+        return 2
+    if value is not None and pd.notna(value) and 0 < abs(value) < 1:
+        return 3
+    if value is not None and pd.notna(value) and 0 < abs(value) < 10:
+        return 2
+    return 1
+
+
+def metric_fmt(code, value, count=False):
+    return fmt(value, metric_precision(code, value, count))
+
+
+def age_key(code):
+    section, item = map(int, code.split(".")[:2])
+    if section in (3, 4) and len(code.split(".")) == 2:
+        if 4 <= item <= 9:
+            return AGES[item - 4]
+        if 18 <= item <= 35:
+            return AGES[(item - 18) % 6]
+    if code in ("8.6", "9.1"):
+        return "18 лет и старше"
+    if code in ("8.7", "9.2"):
+        return "0–17 лет"
+    return None
+
+
+def denominator_review(code, selected_year):
+    return int(selected_year) == 2024 and age_key(code) is not None
+
+
+def numerator_label(code):
+    section, item = map(int, code.split(".")[:2])
+    if section in (2, 3, 4):
+        return "Впервые зарегистрированные случаи соответствующей группы" if section == 3 or code == "2.1" else "Все зарегистрированные случаи соответствующей группы"
+    if section == 5 or code == "7.8":
+        return "Суицидальные попытки" if code in ("5.1", "5.3", "7.8") else "Завершённые суициды"
+    if section == 6:
+        return "Пациенты с впервые установленной инвалидностью" if item == 1 else "Пациенты с инвалидностью"
+    if section == 7:
+        return {1:"Взятые под диспансерное наблюдение", 2:"Впервые выявленные, взятые под наблюдение", 3:"Снятые с наблюдения", 4:"Снятые по выздоровлению или стойкому улучшению", 5:"Умершие среди наблюдавшихся", 6:"Умершие среди снятых с наблюдения", 7:"Формула не согласована"}[item]
+    if section == 8:
+        return "Госпитализированные пациенты соответствующей группы"
+    if section == 9:
+        if item in (1, 2): return "Число коек соответствующего профиля"
+        if item in (11, 12): return "Выписанные пациенты"
+        if item in (13, 14): return "Умершие пациенты"
+        return "Койко-дни соответствующего профиля или группы заболеваний"
+    if section == 10:
+        return "Штатные должности" if item in (1, 5) else "Физические лица" if item in (3, 7) else "Занятые должности"
+    return "По определению показателя"
+
+
+def denominator_label(code):
+    section, item = map(int, code.split(".")[:2])
+    age = age_key(code)
+    if age:
+        return "Среднегодовое население, " + age
+    if section in (2, 6) or section == 7 and item == 1 or section in (3, 4, 8) and metric_factor(code) == 100000 or section == 10 and item in (1, 5):
+        if section in (3, 4) and item in (1, 2):
+            return "Среднегодовое население: мужчины" if item == 1 else "Среднегодовое население: женщины"
+        if section in (3, 4) and item in (11, 12):
+            return "Среднегодовое население: городское" if item == 11 else "Среднегодовое население: сельское"
+        return "Среднегодовое население Иркутской области"
+    if section == 5:
+        return "Пациенты под диспансерным наблюдением" if item in (1, 2) else "Пациенты на консультативной помощи"
+    if code in ("7.3", "7.4", "7.5", "7.8"):
+        return "Пациенты под диспансерным наблюдением"
+    if code == "7.6":
+        return "Пациенты, снятые с наблюдения за год"
+    if section == 7 and item == 2:
+        return "Пациенты с впервые установленным диагнозом за год"
+    if section in (3, 4):
+        return "Все впервые выявленные случаи за год" if section == 3 else "Все зарегистрированные случаи за год"
+    if section == 8:
+        return "Все госпитализированные пациенты"
+    if section == 9:
+        if item in (3, 4, 11, 12):
+            return "Среднегодовое число коек соответствующего профиля"
+        if item in (13, 14, 9, 10):
+            return "Выписанные пациенты: форма 30, таблица 3100, графа 10"
+        return "Госпитализированные пациенты соответствующей группы: форма 36, таблица 2300, графа 10"
+    if section == 10:
+        return "Число физических лиц на занятых должностях" if item in (4, 8) else "Число штатных должностей"
+    return "Не согласован"
+
+
+@st.cache_data
+def build_calculation_export(frame):
+    result = []
+    for position, row in frame.iterrows():
+        code = row["id"]
+        factor = metric_factor(code)
+        divisor = source_numerator_divisor(code)
+        numerator = row["numerator"] / divisor if divisor and factor else None
+        denominator = row["denominator"] if factor else None
+        calculated = numerator / denominator * factor if factor and denominator else None
+        decimal_places = max(0, -Decimal(str(row["indicator"])).normalize().as_tuple().exponent)
+        tolerance = 0.5 * 10 ** -min(decimal_places, 12) + 1e-9
+        delta = calculated - row["indicator"] if calculated is not None else None
+        matches = delta is not None and abs(delta) <= tolerance
+        status = "Совпадает с учётом округления исходного результата" if matches else "Расчёт и опубликованное значение требуют сверки"
+        if code == "7.7":
+            status = "Исключён: заказчик подтвердил ошибку формулы"
+        pending = denominator_review(code, row["year"])
+        result.append({
+            "id": code, "name": row["name"], "short_name": row["short_name"], "year": int(row["year"]),
+            "numerator": numerator, "denominator": denominator, "multiplier": factor,
+            "recalculated_indicator": calculated, "indicator": row["indicator"],
+            "unit": metric_unit(code), "numerator_description": numerator_label(code), "denominator_description": denominator_label(code),
+            "denominator_origin": "Расчётная таблица; происхождение возрастной базы и период учёта требуют подтверждения" if pending else "Расчётная таблица; независимая сверка первичного источника не заявлена",
+            "source_numerator": row["numerator"], "source_denominator": row["denominator"],
+            "source_numerator_divisor": divisor if factor else None,
+            "numerator_origin": "Числитель расчётной таблицы, освобождённый от включённого множителя; исходный отчёт независимо не пересверен" if factor else "Формула не согласована",
+            "difference": delta, "calculation_status": status,
+            "denominator_status": "Требует подтверждения: возрастная база за 2024 год" if pending else "База расчётной таблицы; независимая сверка не заявлена",
+            "population_group": age_key(code),
+            "population_base_id": f"population_{int(row['year'])}_{age_key(code)}" if age_key(code) else None,
+            "source_url": SOURCE + f"#gid=1818211654&range=A{position + 2}:G{position + 2}",
+            "methodology_url": METHOD, "data_snapshot_date": "2026-11-25", "validation_version": REVIEW_VERSION,
+        })
+    return pd.DataFrame(result)
+
+
+calculation_export = build_calculation_export(df)
+calculation_conflicts = set(map(tuple, calculation_export.loc[calculation_export.calculation_status.str.startswith("Расчёт и"), ["id", "year"]].values.tolist()))
+
+
+def point_review(code, selected_year):
+    return denominator_review(code, selected_year) or (code, int(selected_year)) in calculation_conflicts
+
+
+def population_register():
+    age_rows = calculation_export[calculation_export.population_group.notna()]
+    records = []
+    for (selected_year, group), one in age_rows.groupby(["year", "population_group"], sort=True):
+        candidates = sorted(set(float(v) for v in one.source_denominator))
+        conflict = candidates[-1] - candidates[0] > 1
+        pending = selected_year == 2024
+        records.append({"year": selected_year, "population_group": group,
+            "population_base_id": one.population_base_id.iloc[0],
+            "candidate_values": " | ".join(fmt(v, 1 if v % 1 else 0) for v in candidates),
+            "reference_population": None if conflict or pending else candidates[0],
+            "status": "Требует подтверждения" if conflict or pending else "Согласовано внутри расчётной таблицы, возможное округление до целых",
+            "affected_metrics": ", ".join(one.id), "source_url": SOURCE, "population_source": POPULATION_SOURCE,
+            "validation_version": REVIEW_VERSION})
+    return pd.DataFrame(records)
+
+
+def calculation_record(code, selected_year):
+    data = calculation_export[calculation_export.id.eq(code) & calculation_export.year.eq(selected_year)]
+    return data.iloc[0] if len(data) else None
+
+
+def validation_note(codes, years):
+    affected = [code for code in codes if any(denominator_review(code, y) for y in years)]
+    if affected:
+        with st.popover("⚠ База населения за 2024 год требует подтверждения"):
+            st.write("Оранжевыми ромбами отмечены точки за 2024 год. До подтверждения сохранены значения командной таблицы; пересчёт по произвольно выбранной численности не выполнялся.")
+            st.write("Для детей 0–14 лет в первичной заболеваемости использовано 470 864 человека, в общей — 474 374. Различия есть также в остальных возрастных группах, а значит требуют проверки и производные базы 0–17 лет и 18 лет и старше.")
+            st.write("Для каждого возраста требуется согласовать численность на начало 2024 и 2025 годов либо официальный среднегодовой показатель. Само совпадение численности с другой таблицей не подтверждает нужный период учёта.")
+            st.markdown(f"[Расчётная таблица]({SOURCE}) · [Иркутскстат]({POPULATION_SOURCE})")
+            st.caption("Затронутые показатели на этом графике: " + ", ".join(affected))
+    conflicts = calculation_export[calculation_export.id.isin(codes) & calculation_export.year.isin(years) & calculation_export.calculation_status.str.startswith("Расчёт и")]
+    if len(conflicts):
+        with st.popover("⚠ Значения расчётной таблицы требуют сверки"):
+            st.write("Для этих строк опубликованный коэффициент не воспроизводится из переданного числителя, знаменателя и множителя с точностью исходного округления. На графике сохранено опубликованное значение.")
+            st.dataframe(conflicts[["id", "year", "indicator", "recalculated_indicator"]], hide_index=True, width="stretch")
+
+
+def source_note(kind="oblast"):
+    if kind == "oblast":
+        st.caption("Источник: областные формы 10, 36 и 30; расчётная таблица проекта.")
+    else:
+        st.caption("Источник: статистический сборник «Социально-значимые заболевания населения России», таблица 4.6.")
+    with st.popover("Почему значения общей заболеваемости различаются?"):
+        st.write("За 2024 год областная расчётная таблица даёт 2 773,2, а выпуск сборника за 2024 год — 2 768,2 на 100 тысяч жителей. Число случаев одинаковое: 64 515. Расчётная таблица использует население 2 326 414,5; коэффициент сборника соответствует другой базе. Причина и версия пересмотра населения требуют подтверждения, поэтому два источника показаны отдельно.")
+        st.markdown(f"[Областная расчётная таблица]({SOURCE}) · [Сборник за 2024 год]({regional_sources['2024']})")
+
+
 st.markdown("""<style>
 .stApp {background:#F5F7FA;color:#172F46;color-scheme:light;}
 .stApp p,.stApp label,.stApp h1,.stApp h2,.stApp h3,.stApp [data-testid="stCaptionContainer"] {color:#172F46 !important;}
@@ -159,17 +407,23 @@ def card_html(code, title, unit, count=False):
     change = f"Сравнение с {year - 1} годом недоступно"
     if current is not None and previous is not None:
         if is_percent:
-            change = f"В {year - 1} году — {fmt(previous)}%"
+            change = f"В {year - 1} году — {metric_fmt(code, previous)}%"
         elif previous == 0:
-            change = f"В {year - 1} году — {fmt(previous, 0 if count else 1)}"
+            change = f"В {year - 1} году — {metric_fmt(code, previous, count)}"
         elif math.isclose(current, previous):
             change = f"Без изменения к {year - 1} году"
         else:
             difference = abs((current - previous) / previous * 100)
             direction = "больше" if current > previous else "меньше"
             change = f"На {fmt(difference)}% {direction}, чем в {year - 1} году"
-    display_value = fmt(current, 0 if count else 1) + ("%" if is_percent and current is not None else "")
+    display_value = metric_fmt(code, current, count) + ("%" if is_percent and current is not None else "")
     display_unit = unit.lstrip("% ") if is_percent else unit
+    if code.startswith("5."):
+        record = calculation_record(code, year)
+        if record is not None:
+            change = f"Случаев: {fmt(record.numerator, 0)} · пациентов в группе: {fmt(record.denominator, 0)}"
+    if code.startswith("10.") and previous is not None:
+        change += f" · в {year - 1} году — {metric_fmt(code, previous)}" + ("%" if is_percent else "") if not is_percent else ""
     return (
         f'<div class="summary-card"><div class="card-label">{html.escape(title)}</div>'
         f'<div class="card-number">{display_value}</div>'
@@ -193,6 +447,7 @@ def year_ticks():
 def line(codes, title, unit, key, series_labels=None, count=False):
     st.subheader(title)
     st.caption(unit)
+    validation_note(codes, list(range(start, end + 1)))
     series_labels = series_labels or {}
     figure = go.Figure()
     for position, code in enumerate(codes):
@@ -203,11 +458,20 @@ def line(codes, title, unit, key, series_labels=None, count=False):
             mode="lines+markers", connectgaps=False,
             name="<br>".join(textwrap.wrap(series_labels.get(code, labels[code]), width=23, break_long_words=False)),
             line=dict(color=COLORS[position % len(COLORS)], width=3),
-            marker=dict(size=7),
-            customdata=[[fmt(value, 0 if count else 1)] for value in values],
-            hovertemplate="<b>%{x:.0f} год</b><br>%{customdata[0]}<extra>%{fullData.name}</extra>",
+            marker=dict(
+                size=[11 if point_review(code, selected_year) else 7 for selected_year in data["year"]],
+                symbol=["diamond" if point_review(code, selected_year) else "circle" for selected_year in data["year"]],
+                color=["#C47914" if point_review(code, selected_year) else COLORS[position % len(COLORS)] for selected_year in data["year"]],
+            ),
+            customdata=[[
+                metric_fmt(code, value, count),
+                "<br>⚠ Знаменатель требует подтверждения" if denominator_review(code, selected_year) else "<br>⚠ Числитель и результат требуют сверки" if point_review(code, selected_year) else "",
+                (f"<br>Случаев: {fmt(calculation_record(code, selected_year).numerator, 0)} · пациентов: {fmt(calculation_record(code, selected_year).denominator, 0)}" if code.startswith("5.") or code == "7.8" else ""),
+            ] for value, selected_year in zip(values, data["year"])],
+            hovertemplate="<b>%{x:.0f} год</b><br>%{customdata[0]}%{customdata[1]}%{customdata[2]}<extra>%{fullData.name}</extra>",
         ))
     multiple = len(codes) > 1
+    axis_precision = 0 if count else max(metric_precision(code) for code in codes)
     all_values = [float(y) for trace in figure.data for y in trace.y if pd.notna(y)]
     y_range = [0, 1] if all_values and max(all_values) == 0 else None
     figure.update_layout(
@@ -221,7 +485,7 @@ def line(codes, title, unit, key, series_labels=None, count=False):
         xaxis=dict(title=None, tickmode="array", tickvals=year_ticks(), ticktext=[str(v) for v in year_ticks()],
                    tickangle=0, tickfont=dict(size=14), showgrid=False, zeroline=False, automargin=True,
                    range=[start - 0.35, end + 0.35] if start != end else [start - 0.5, end + 0.5]),
-        yaxis=dict(title=None, tickformat=",.0f" if count else ",.1f", tickfont=dict(size=14),
+        yaxis=dict(title=None, tickformat=f",.{axis_precision}f", tickfont=dict(size=14),
                    gridcolor="#E3EAF1", zeroline=False, rangemode="tozero", range=y_range, automargin=True),
     )
     st.plotly_chart(figure, width="stretch", theme=None, config=PLOT_CONFIG, key=key)
@@ -258,23 +522,28 @@ def shares(codes, title, key, remainder=False):
 
 def table(codes, key, count=False):
     with st.expander("Посмотреть и скачать значения"):
-        data = filtered[filtered["id"].isin(codes)].copy()
-        data["Показатель"] = data["id"].map(original_names)
+        data = calculation_export[calculation_export.id.isin(codes) & calculation_export.year.between(start, end)].copy()
+        data["Показатель"] = data["name"]
+        data["Единица"] = data["unit"]
         if count:
-            data["indicator"] = data["numerator"] / 100000
+            data["indicator"] = data["numerator"]
             data["Показатель"] = data["id"].map(labels) + " — число случаев"
-        wide = data.pivot(index="Показатель", columns="year", values="indicator")
-        display = wide.map(fmt).reset_index()
-        display.columns = display.columns.map(str)
-        st.dataframe(display, hide_index=True, width="stretch", row_height=62)
-        exported = data[["Показатель", "year", "indicator"]].rename(columns={"year": "Год", "indicator": "Значение"})
-        st.download_button("Скачать таблицу для Excel", exported.to_csv(index=False, sep=";", decimal=",", float_format="%.1f").encode("utf-8-sig"),
+            data["Единица"] = "Число случаев"
+        data["Значение"] = [metric_fmt(code, value, count) for code, value in zip(data.id, data.indicator)]
+        wide = data.pivot(index=["Показатель", "Единица"], columns="year", values="Значение").reset_index()
+        wide.columns = wide.columns.map(str)
+        st.dataframe(wide, hide_index=True, width="stretch", row_height=62)
+        validation_note(codes, list(range(start, end + 1)))
+        st.caption("В CSV сохранена исходная точность чисел, единицы, формула расчёта, ссылки на источник и статусы проверки.")
+        exported = data.drop(columns=["Показатель", "Единица", "Значение"])
+        st.download_button("Скачать таблицу для Excel", exported.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"),
                            f"psychiatry_{key}.csv", "text/csv", key="export_" + key)
 
 
 def diagnosis_page(prefix):
     first = prefix == "3"
     st.write("Впервые выявленные случаи психических расстройств за год." if first else "Все случаи психических расстройств, зарегистрированные в течение года.")
+    source_note()
     rate_code = "2.1" if first else "2.2"
     cards([(rate_code, "Частота заболеваний", "на 100 тысяч жителей"),
            (rate_code, "Зарегистрировано за год", "случаев", True)])
@@ -378,6 +647,7 @@ def regional_comparison():
     detail = f"Зарегистрировано {fmt(region_row["count"], 0)} пациентов"
     previous_country = regional.loc[regional.year.eq(selected_year - 1) & regional.kind.eq("country"), "rate"]
     country_detail = f"В {selected_year - 1} году — {fmt(previous_country.iloc[0])}" if len(previous_country) else "Первый год в выбранном ряду"
+    source_note("regional")
     value_cards([
         (selected, fmt(region_row.rate), f"пациентов на 100 тысяч жителей · {selected_year} год", detail),
         ("Россия", fmt(country_row.rate), f"пациентов на 100 тысяч жителей · {selected_year} год", country_detail),
@@ -537,6 +807,7 @@ def forecast_panel():
 if page == "Обзор и регионы":
     overview_tab, regions_tab = st.tabs(["Обзор области", "Регионы России"])
     with overview_tab:
+        source_note()
         st.write("Выберите тему в меню слева. На карточках — показатели выбранного года, на графиках — их изменение во времени. Для сравнения территорий откройте вкладку «Регионы России».")
         cards([
             ("2.1", "Впервые выявленные случаи", "на 100 тысяч жителей"),
@@ -552,6 +823,7 @@ if page == "Обзор и регионы":
 elif page == "Динамика заболеваемости":
     oblast_tab, national_tab, forecast_tab = st.tabs(["Иркутская область", "Россия и округа", "Прогноз"])
     with oblast_tab:
+        source_note()
         st.caption(f"Показатели за {year} год · динамика за {start}–{end} годы")
         st.write("Первичная заболеваемость — впервые выявленные случаи. Общая заболеваемость — все случаи, зарегистрированные за год.")
         absolute = st.radio("Как показать значения", ["На 100 тысяч жителей", "Число случаев"], horizontal=True)
@@ -619,7 +891,8 @@ elif page == "Стационар":
         line(["9.5", "9.6", "9.7", "9.8"], "Длительность госпитализации по заболеваниям", "Среднее число дней", "treatment_diagnosis")
         line(["9.9", "9.10"], "Пребывание на койке для взрослых и детей", "Среднее число дней", "treatment_age")
     with mortality:
-        line(["9.13", "9.14"], "Летальность взрослых и детей", "% по методике расчёта летальности", "mortality")
+        st.caption("Умершие / выписанные пациенты × 100. По алгоритму заказчика: форма 30, таблица 3100, графа 13 / графа 10; отдельно для взрослых и детей.")
+        line(["9.13", "9.14"], "Летальность взрослых и детей", "% от числа выписанных пациентов соответствующей группы", "mortality")
     table([code for code in original_names if code.startswith("9.")], "beds")
 elif page == "Врачи":
     st.write("Штатные должности, обеспеченность врачами и совмещение должностей.")
@@ -643,4 +916,7 @@ with st.sidebar.expander("О данных"):
     st.caption("Прогноз в разделе динамики — краткосрочная оценка по областному ряду до 2024 года. Метод выбран по последовательной проверке на 2020–2024 годах. Оценки отделены от фактических показателей.")
     st.caption("Коэффициент хронизации не показан из-за ошибки в знаменателе, подтверждённой заказчиком. Исходные значения сохранены в полной выгрузке.")
     st.caption("Проверка исходных отчётов и распознавания сканов завершена не для всех показателей. Возрастные знаменатели некоторых показателей за 2024 год требуют подтверждения. Изменение числителя или знаменателя может повлиять на динамику.")
-    st.download_button("Все исходные показатели", df.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"), "psychiatry_source_2026-11-25.csv", "text/csv")
+    st.caption("Проверка по ревью: 7 декабря 2026 года. Обнаружены расхождения возрастных баз за 2024 год; исходные коэффициенты сохранены и отмечены на соответствующих графиках. В полной выгрузке исходный числитель, множитель и результат разделены.")
+    st.download_button("Все показатели с расчётами", calculation_export.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"), "psychiatry_calculations_2026-12-07.csv", "text/csv", key="all_calculations")
+    st.download_button("Справочник населения и статусы", population_register().to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"), "population_validation_2026-12-07.csv", "text/csv", key="population_validation")
+    st.caption("Правило пересчёта: numerator / denominator × multiplier = recalculated_indicator. Поле indicator — опубликованный результат таблицы; source_numerator и source_denominator — исходные поля. calculation_status показывает совпадение с учётом исходного округления; denominator_status — ограничения базы. Это арифметическая проверка, а не подтверждение всех первичных отчётов.")
