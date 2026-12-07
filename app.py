@@ -104,8 +104,8 @@ def get_value(code, selected_year, column="indicator"):
     return float(values.iloc[0]) if len(values) and pd.notna(values.iloc[0]) else None
 
 
-# Metadata and review status, version 2026-12-07-r1.
-REVIEW_VERSION = "2026-12-07-r1"
+# Indicator metadata and validation schema.
+VALIDATION_VERSION = "2026-12-07-r1"
 POPULATION_SOURCE = "https://38.rosstat.gov.ru/folder/167937"
 
 
@@ -290,7 +290,7 @@ def build_calculation_export(frame):
             "population_group": age_key(code),
             "population_base_id": f"population_{int(row['year'])}_{age_key(code)}" if age_key(code) else None,
             "source_url": SOURCE + f"#gid=1818211654&range=A{position + 2}:G{position + 2}",
-            "methodology_url": METHOD, "data_snapshot_date": "2026-11-25", "validation_version": REVIEW_VERSION,
+            "methodology_url": METHOD, "data_snapshot_date": "2026-11-25", "validation_version": VALIDATION_VERSION,
         })
     return pd.DataFrame(result)
 
@@ -316,7 +316,7 @@ def population_register():
             "reference_population": None if conflict or pending else candidates[0],
             "status": "Требует подтверждения" if conflict or pending else "Согласовано внутри расчётной таблицы, возможное округление до целых",
             "affected_metrics": ", ".join(one.id), "source_url": SOURCE, "population_source": POPULATION_SOURCE,
-            "validation_version": REVIEW_VERSION})
+            "validation_version": VALIDATION_VERSION})
     return pd.DataFrame(records)
 
 
@@ -788,7 +788,7 @@ def forecast_panel():
     figure.update_layout(height=380,margin=dict(l=25,r=30,t=45,b=40),paper_bgcolor="white",plot_bgcolor="white",separators=", ",font=dict(family="Arial",size=15,color="#172F46"),hovermode="x unified",
         legend=dict(orientation="h",y=1.04,yanchor="bottom",font_size=14),
         xaxis=dict(tickmode="array",tickvals=[2014,2016,2018,2020,2022,2024,2025],ticktext=["2014","2016","2018","2020","2022","2024","2025"],tickangle=0,range=[2013.6,2025.5],showgrid=False),
-        yaxis=dict(rangemode="tozero",tickformat=",.1f",gridcolor="#E3EAF1",zeroline=False))
+        yaxis=dict(rangemode="tozero",tickformat=",.1f",gridcolor="#E3EAF1",zeroline=False,automargin=True))
     st.caption("Случаев на 100 тысяч жителей. Сплошная линия — фактические данные, пунктир — оценка.")
     st.plotly_chart(figure,theme=None,width="stretch",config=PLOT_CONFIG,key="forecast_chart")
     st.caption("Оценка предназначена для краткосрочного планирования. При изменении регистрации случаев или численности населения фактическое значение может заметно отличаться.")
@@ -916,7 +916,7 @@ with st.sidebar.expander("О данных"):
     st.caption("Прогноз в разделе динамики — краткосрочная оценка по областному ряду до 2024 года. Метод выбран по последовательной проверке на 2020–2024 годах. Оценки отделены от фактических показателей.")
     st.caption("Коэффициент хронизации не показан из-за ошибки в знаменателе, подтверждённой заказчиком. Исходные значения сохранены в полной выгрузке.")
     st.caption("Проверка исходных отчётов и распознавания сканов завершена не для всех показателей. Возрастные знаменатели некоторых показателей за 2024 год требуют подтверждения. Изменение числителя или знаменателя может повлиять на динамику.")
-    st.caption("Проверка по ревью: 7 декабря 2026 года. Обнаружены расхождения возрастных баз за 2024 год; исходные коэффициенты сохранены и отмечены на соответствующих графиках. В полной выгрузке исходный числитель, множитель и результат разделены.")
+    st.caption("Статусы расчётных данных: возрастные базы за 2024 год требуют подтверждения; соответствующие значения отмечены на графиках. В полной выгрузке числитель, знаменатель, множитель и опубликованный результат представлены отдельно.")
     st.download_button("Все показатели с расчётами", calculation_export.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"), "psychiatry_calculations_2026-12-07.csv", "text/csv", key="all_calculations")
     st.download_button("Справочник населения и статусы", population_register().to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"), "population_validation_2026-12-07.csv", "text/csv", key="population_validation")
     st.caption("Правило пересчёта: numerator / denominator × multiplier = recalculated_indicator. Поле indicator — опубликованный результат таблицы; source_numerator и source_denominator — исходные поля. calculation_status показывает совпадение с учётом исходного округления; denominator_status — ограничения базы. Это арифметическая проверка, а не подтверждение всех первичных отчётов.")
